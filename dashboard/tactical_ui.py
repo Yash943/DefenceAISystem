@@ -46,6 +46,8 @@ class AgentSignals(QObject):
     error = Signal(str)     # error details
     behavioral_finished = Signal(object) # BehavioralProfile
     behavioral_error = Signal(str)
+    impact_finished = Signal(object) # ImpactAssessment
+    impact_error = Signal(str)
 
 class BehavioralProfileDialog(QDialog):
     def __init__(self, parent=None):
@@ -107,6 +109,57 @@ class BehavioralProfileDialog(QDialog):
         self.header.setText("ERROR")
         self.header.setStyleSheet("color: #ff3232; font-size: 14px; font-weight: bold;")
         self.text_browser.setText(f"Failed to generate profile:\n\n{err}")
+
+class ImpactAssessmentDialog(QDialog):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Event Impact Assessment")
+        self.setMinimumSize(600, 500)
+        self.setStyleSheet("""
+            QDialog { background-color: #0c1018; border: 1px solid #1e2a38; }
+            QLabel { color: #c8d2dc; font-family: Consolas; }
+            QTextBrowser { background-color: #060a10; color: #00d4ff; border: 1px solid #1e2a38; font-family: Consolas; font-size: 11px; padding: 10px; }
+            QPushButton { background-color: #1e2a38; color: #c8d2dc; border: none; padding: 6px; font-family: Consolas; font-weight: bold; }
+            QPushButton:hover { background-color: #00d4ff; color: #080a0f; }
+        """)
+        lay = QVBoxLayout(self)
+        self.header = QLabel("IMPACT ASSESSMENT: Generating...")
+        self.header.setStyleSheet("color: #ffb000; font-size: 14px; font-weight: bold;")
+        lay.addWidget(self.header)
+        
+        self.text_browser = QTextBrowser()
+        lay.addWidget(self.text_browser)
+        
+        btn_close = QPushButton("CLOSE")
+        btn_close.clicked.connect(self.accept)
+        lay.addWidget(btn_close)
+
+    def set_assessment(self, assessment):
+        self.header.setText(f"IMPACT ASSESSMENT: {assessment.entity_name} | RISK: {assessment.overall_risk_level.value}")
+        if assessment.overall_risk_level.value == "CRITICAL":
+            self.header.setStyleSheet("color: #ff3232; font-size: 14px; font-weight: bold;")
+        elif assessment.overall_risk_level.value == "HIGH":
+            self.header.setStyleSheet("color: #ffb000; font-size: 14px; font-weight: bold;")
+        else:
+            self.header.setStyleSheet("color: #00d4ff; font-size: 14px; font-weight: bold;")
+        
+        html = ""
+        colors = {"Military": "#ff3232", "Economic": "#ffb000", "Political": "#00d4ff", "Humanitarian": "#00ff41", "Diplomatic": "#00d4ff"}
+        
+        for imp in assessment.impacts:
+            col = colors.get(imp.category, "#c8d2dc")
+            html += f"""
+            <h3 style="color:{col}; margin-bottom: 2px; border-bottom: 1px solid #1e2a38;">{imp.category} Impact ({imp.severity.value})</h3>
+            <p style="color:#8096a8; font-size: 9px; margin-top: 0px; margin-bottom: 4px;">Timeframe: {imp.timeframe}</p>
+            <p style="color:#c8d2dc; margin-top: 0px; margin-bottom: 15px;">{imp.description}</p>
+            """
+            
+        self.text_browser.setHtml(html)
+
+    def set_error(self, err):
+        self.header.setText("ERROR")
+        self.header.setStyleSheet("color: #ff3232; font-size: 14px; font-weight: bold;")
+        self.text_browser.setText(f"Failed to generate impact assessment:\n\n{err}")
 
 
 # --- GRAPH CANVAS ---
@@ -366,12 +419,15 @@ class GICAPDashboard(QMainWindow):
         self.hf_token = hf_token
         self.agent = None
         self.behavioral_agent = None
+        self.impact_agent = None
 
         self.signals = AgentSignals()
         self.signals.finished.connect(self._on_analysis_done)
         self.signals.error.connect(self._on_analysis_error)
         self.signals.behavioral_finished.connect(self._on_behavioral_done)
         self.signals.behavioral_error.connect(self._on_behavioral_error)
+        self.signals.impact_finished.connect(self._on_impact_done)
+        self.signals.impact_error.connect(self._on_impact_error)
 
         self._build_ui()
         self._intel_entries: list[tuple[str, str, str]] = []
@@ -782,6 +838,42 @@ class GICAPDashboard(QMainWindow):
         if hasattr(self, '_behavior_dialog') and self._behavior_dialog.isVisible():
             self._behavior_dialog.set_error(err)
 
+    # --- Impact Assessment ---
+    def _trigger_impact_assessment(self, node):
+        self._impact_dialog = ImpactAssessmentDialog(self)
+        self._impact_dialog.show()
+        
+        context_text = self.text_input.toPlainText().strip()
+        
+        from core.schemas import Entity, EntityType
+        try:
+            ent_type = EntityType(node.get("type"))
+        except ValueError:
+            ent_type = EntityType.ORGANIZATION
+            
+        ent = Entity(name=node["name"], type=ent_type)
+        
+        thread = Thread(target=self._run_impact_agent, args=(ent, context_text), daemon=True)
+        thread.start()
+
+    def _run_impact_agent(self, entity, context):
+        try:
+            from agents.impact_agent import ImpactAssessmentAgent
+            if self.impact_agent is None:
+                self.impact_agent = ImpactAssessmentAgent(self.hf_token)
+            assessment = self.impact_agent.assess(entity, context)
+            self.signals.impact_finished.emit(assessment)
+        except Exception as e:
+            self.signals.impact_error.emit(str(e))
+
+    def _on_impact_done(self, assessment):
+        if hasattr(self, '_impact_dialog') and self._impact_dialog.isVisible():
+            self._impact_dialog.set_assessment(assessment)
+
+    def _on_impact_error(self, err: str):
+        if hasattr(self, '_impact_dialog') and self._impact_dialog.isVisible():
+            self._impact_dialog.set_error(err)
+
     def _refresh_panels(self):
         """Update entity list, intel panel, filter buttons, and status bar from the store."""
         # Rebuild filter toggle buttons for new relationship types
@@ -823,6 +915,15 @@ class GICAPDashboard(QMainWindow):
                 # lambda capturing node explicitly
                 btn_prof.clicked.connect(lambda checked, n=node: self._trigger_behavioral_profile(n))
                 cl.addWidget(btn_prof)
+
+            btn_imp = QPushButton("IMPACT")
+            btn_imp.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn_imp.setStyleSheet("""
+                QPushButton { background-color: #1e2a38; color: #ffb000; border: none; font-size: 7px; padding: 2px 6px; font-weight: bold; border-radius: 2px; }
+                QPushButton:hover { background-color: #ffb000; color: #080a0f; }
+            """)
+            btn_imp.clicked.connect(lambda checked, n=node: self._trigger_impact_assessment(n))
+            cl.addWidget(btn_imp)
 
             self.entity_layout.insertWidget(self.entity_layout.count() - 1, card)
 

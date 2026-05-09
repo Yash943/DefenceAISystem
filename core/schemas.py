@@ -54,3 +54,15 @@ class BehavioralProfile(BaseModel):
     key_motivations: List[str]
     historical_analogies: List[str]
     predictive_indicators: List[str]
+
+class ImpactDimension(BaseModel):
+    category: str # "Military", "Economic", "Political", "Humanitarian", "Diplomatic"
+    severity: Severity
+    description: str
+    timeframe: str # "Immediate", "Short-Term", "Long-Term"
+
+class ImpactAssessment(BaseModel):
+    """Impact of an event on a specific entity."""
+    entity_name: str
+    impacts: List[ImpactDimension]
+    overall_risk_level: Severity
