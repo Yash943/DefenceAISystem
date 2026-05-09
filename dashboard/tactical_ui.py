@@ -15,7 +15,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QFrame, QScrollArea, QSplitter, QSizePolicy,
-    QTextEdit, QPushButton, QProgressBar, QDialog, QTextBrowser
+    QTextEdit, QPushButton, QProgressBar, QDialog, QTextBrowser, QTabWidget
 )
 from PySide6.QtCore import Qt, QTimer, QPointF, Signal, QObject, Slot
 from PySide6.QtGui import (
@@ -500,33 +500,69 @@ class GICAPDashboard(QMainWindow):
         """)
         lay.addWidget(self.text_input, 1)
 
+        btn_lay = QHBoxLayout()
+        btn_lay.setContentsMargins(8, 4, 8, 4)
+        
+        self.flush_btn = QPushButton("[ FLUSH ]")
+        self.flush_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #1a0808; color: #ff3232; border: 1px solid #ff3232;
+                padding: 8px; font-family: Consolas; font-size: 12px; font-weight: bold;
+            }
+            QPushButton:hover { background-color: #301010; }
+        """)
+        self.flush_btn.clicked.connect(self._on_flush)
+        btn_lay.addWidget(self.flush_btn)
+
         self.analyze_btn = QPushButton("[ ANALYZE ]")
         self.analyze_btn.setStyleSheet("""
             QPushButton {
                 background-color: #0a1a28; color: #00d4ff; border: 1px solid #00d4ff;
-                padding: 8px; margin: 4px 8px; font-family: Consolas; font-size: 12px; font-weight: bold;
+                padding: 8px; font-family: Consolas; font-size: 12px; font-weight: bold;
             }
             QPushButton:hover { background-color: #102030; }
             QPushButton:disabled { color: #506478; border-color: #506478; }
         """)
         self.analyze_btn.clicked.connect(self._on_analyze)
-        lay.addWidget(self.analyze_btn)
+        btn_lay.addWidget(self.analyze_btn, 1)
+
+        lay.addLayout(btn_lay)
 
         self.status_label = QLabel("  READY")
         self.status_label.setStyleSheet("color: #00ff41; font-size: 9px; padding: 4px 8px; font-family: Consolas; border-top: 1px solid #1e2a38;")
         lay.addWidget(self.status_label)
 
-        # Entity list below input
+        self.left_tabs = QTabWidget()
+        self.left_tabs.setStyleSheet("""
+            QTabWidget::pane { border: none; border-top: 1px solid #1e2a38; }
+            QTabBar::tab { background-color: #0c1018; color: #506478; padding: 6px 12px; font-family: Consolas; font-size: 10px; border: 1px solid #1e2a38; margin-right: 2px; }
+            QTabBar::tab:selected { background-color: #1e2a38; color: #00d4ff; font-weight: bold; border-bottom: none; }
+        """)
+
+        # Entity list tab
         self.entity_scroll = QScrollArea()
         self.entity_scroll.setWidgetResizable(True)
-        self.entity_scroll.setStyleSheet("border: none;")
+        self.entity_scroll.setStyleSheet("border: none; background-color: transparent;")
         self.entity_container = QWidget()
+        self.entity_container.setStyleSheet("background-color: transparent;")
         self.entity_layout = QVBoxLayout(self.entity_container)
         self.entity_layout.setContentsMargins(0, 4, 0, 4)
         self.entity_layout.setSpacing(2)
         self.entity_layout.addStretch()
         self.entity_scroll.setWidget(self.entity_container)
-        lay.addWidget(self.entity_scroll, 1)
+        self.left_tabs.addTab(self.entity_scroll, "ENTITIES")
+
+        from PySide6.QtWidgets import QListWidget
+        self.history_list = QListWidget()
+        self.history_list.setStyleSheet("""
+            QListWidget { background-color: transparent; border: none; color: #c8d2dc; font-family: Consolas; font-size: 10px; padding: 4px; }
+            QListWidget::item { padding: 8px; border-bottom: 1px solid #1e2a38; }
+            QListWidget::item:hover { background-color: #1e2a38; }
+        """)
+        self.history_list.itemClicked.connect(self._on_history_clicked)
+        self.left_tabs.addTab(self.history_list, "HISTORY")
+
+        lay.addWidget(self.left_tabs, 1)
 
         return panel
 
@@ -793,6 +829,17 @@ class GICAPDashboard(QMainWindow):
         self.status_label.setText(f"  DONE: {msg}")
         self.status_label.setStyleSheet("color: #00ff41; font-size: 9px; padding: 4px 8px; font-family: Consolas; border-top: 1px solid #1e2a38;")
 
+        query = self.text_input.toPlainText().strip()
+        if query:
+            preview = query.replace('\n', ' ')[:50] + "..."
+            # Check if already in history
+            existing = [self.history_list.item(i).text() for i in range(self.history_list.count())]
+            if preview not in existing:
+                from PySide6.QtWidgets import QListWidgetItem
+                item = QListWidgetItem(preview)
+                item.setData(Qt.ItemDataRole.UserRole, query)
+                self.history_list.addItem(item)
+
         # Set focus entity on graph and force re-layout
         if hasattr(self, '_focus') and self._focus:
             self.graph_canvas.focus_entity = self._focus
@@ -873,6 +920,21 @@ class GICAPDashboard(QMainWindow):
     def _on_impact_error(self, err: str):
         if hasattr(self, '_impact_dialog') and self._impact_dialog.isVisible():
             self._impact_dialog.set_error(err)
+
+    def _on_history_clicked(self, item):
+        self.text_input.setText(item.data(Qt.ItemDataRole.UserRole))
+
+    def _on_flush(self):
+        from core.knowledge_store import KnowledgeStore
+        self.text_input.clear()
+        self.store = KnowledgeStore()
+        self._focus = ""
+        self.graph_canvas.set_focus_entity("")
+        self.graph_canvas.store = self.store
+        self.graph_canvas.reset_layout()
+        self._refresh_panels()
+        self.status_label.setText("  SESSION FLUSHED")
+        self.status_label.setStyleSheet("color: #ff3232; font-size: 9px; padding: 4px 8px; font-family: Consolas; border-top: 1px solid #1e2a38;")
 
     def _refresh_panels(self):
         """Update entity list, intel panel, filter buttons, and status bar from the store."""
