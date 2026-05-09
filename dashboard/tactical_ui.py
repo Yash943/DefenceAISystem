@@ -192,6 +192,11 @@ class GraphCanvas(QWidget):
         """Clear cached positions to force re-layout."""
         self._positions.clear()
 
+    def set_focus_entity(self, name: str):
+        self.focus_entity = name
+        self.reset_layout()
+        self.update()
+
     def _layout_nodes(self, nodes, w, h):
         """Layout with focus entity at center, connected nodes in inner ring, rest in outer ring."""
         if not nodes:
@@ -929,12 +934,19 @@ class GICAPDashboard(QMainWindow):
         self.text_input.clear()
         self.store = KnowledgeStore()
         self._focus = ""
-        self.graph_canvas.set_focus_entity("")
+        self._intel_entries = []
+        
+        # Reset graph canvas
         self.graph_canvas.store = self.store
+        self.graph_canvas.set_focus_entity("")
+        self.graph_canvas.hidden_rel_types.clear()
         self.graph_canvas.reset_layout()
+        
+        # Refresh all panels (clears list views and status)
         self._refresh_panels()
-        self.status_label.setText("  SESSION FLUSHED")
-        self.status_label.setStyleSheet("color: #ff3232; font-size: 9px; padding: 4px 8px; font-family: Consolas; border-top: 1px solid #1e2a38;")
+        
+        self.status_label.setText("  SESSION FLUSHED - READY FOR NEW ANALYSIS")
+        self.status_label.setStyleSheet("color: #00ff41; font-size: 9px; padding: 4px 8px; font-family: Consolas; border-top: 1px solid #1e2a38;")
 
     def _refresh_panels(self):
         """Update entity list, intel panel, filter buttons, and status bar from the store."""
